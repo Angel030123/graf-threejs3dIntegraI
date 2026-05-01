@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <title>Cruzada Mecánica: El Reino de Hierro</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; background-color: #000; }
+        canvas { position: absolute; top: 0; left: 0; z-index: 1; }
+        #portada-full {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background-image: url('examples/textures/pjuego.png');
+            background-size: cover; background-position: center;
+            z-index: 2; display: block;
+        }
+        #start-screen {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.92); color: white; padding: 30px;
+            border: 2px solid #d4af37; border-radius: 15px; text-align: center;
+            z-index: 3; min-width: 480px; backdrop-filter: blur(4px);
+        }
+        .section-box {
+            margin: 12px 0; padding: 12px; border-radius: 8px;
+            background: rgba(226, 147, 41, 0.1); border: 1px solid rgba(226, 147, 41, 0.3);
+        }
+        .controls-grid { display: flex; justify-content: space-around; font-size: 14px; color: #ddd; }
+        .key { background: #333; padding: 2px 8px; border-radius: 4px; color: #E29329; font-weight: bold; border: 1px solid #555; }
+        .score-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 14px; }
+        .btn-start { 
+            background: #d4af37; color: black; padding: 16px; width: 100%;
+            font-weight: bold; border: none; border-radius: 8px; cursor: pointer; font-size: 18px;
+            transition: 0.3s; margin-top: 10px; text-transform: uppercase;
+        }
+        .btn-start:hover { background: #fff; transform: scale(1.02); }
+        #ui-container {
+            position: absolute; top: 20px; width: 100%; display: none;
+            justify-content: space-around; pointer-events: none; z-index: 10;
+        }
+        .hud-box {
+            background: rgba(0, 0, 0, 0.8); color: #fff; padding: 10px 25px;
+            border-radius: 10px; border: 1px solid #E29329; font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="portada-full"></div>
+
+    <div id="start-screen">
+        <h1 style="color: #d4af37; margin: 0; letter-spacing: 2px;">CRUZADA MECÁNICA</h1>
+        <p style="color: #888; font-size: 12px; margin-bottom: 5px;">EL REINO DE HIERRO</p>
+
+        <div class="section-box">
+            <p style="margin: 0 0 10px 0; font-size: 14px; color: #d4af37; font-weight: bold;">⌨️ CONTROLES DE MISIÓN</p>
+            <div class="controls-grid">
+                <span>Movimiento: <span class="key">W</span> <span class="key">A</span> <span class="key">S</span> <span class="key">D</span></span>
+                <span>Ataque: <span class="key">CLIC IZQ</span></span>
+            </div>
+        </div>
+        
+        <div class="section-box">
+            <div class="score-grid">
+                <div style="color: #ffd700;">💎 Cofre: 10 pts</div>
+                <div style="color: #ffd700;">🏺 Urna: 5 pts</div>
+                <div style="color: #ffd700;">📦 Barril: 2 pts</div>
+                <div style="color: #ff4444;">🪨 Obstáculo: -1 Vida</div>
+            </div>
+        </div>
+
+        <button class="btn-start" id="btn-play">INICIAR MISIÓN</button>
+
+        <div style="margin-top: 15px; font-size: 10px; color: #666;">
+            Leon Meneses Luis Angel | Vazquez Rivera Gildardo Jose | Cortes Garcia Alberto Fabrizio
+        </div>
+    </div>
+
+    <div id="ui-container">
+        <div class="hud-box">⏱️ <span id="timer">01:30</span></div>
+        <div class="hud-box">❤️ <span id="vidas">3</span></div>
+        <div class="hud-box">⭐ <span id="pts">0</span></div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "./build/three.module.js",
+                "three/addons/": "./examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js';
+
+        let camera, scene, renderer, clock, mixer, playerGroup, sound, audioLoader, listener;
+        let actions = {}, activeAction;
+        let composer, outlinePass;
+        
+        const lanes = [-150, 0, 150];
+        let currentLane = 1; 
+        let moveForward = false, moveBackward = false, isAttacking = false;
+        let vidas = 3, puntos = 0, gameActive = false, timeLeft = 90;
+
+        const obstacles = [], destructibles = [], allOutlines = [];
+
+        init();
+        animate();
+
+        function init() {
+            clock = new THREE.Clock();
+            scene = new THREE.Scene();
+
+            scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+            const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+            sun.position.set(100, 500, 100);
+            scene.add(sun);
+
+            new RGBELoader().load('examples/textures/equirectangular/fondoq.hdr', (texture) => {
+                texture.mapping = THREE.EquirectangularReflectionMapping;
+                scene.background = texture;
+                scene.environment = texture;
+            });
+
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1, 20000);
+            playerGroup = new THREE.Group();
+            scene.add(playerGroup);
+
+            const gridColor = 0xE29329;
+            const grid = new THREE.GridHelper(450, 3, gridColor, gridColor); 
+            grid.position.y = 2;
+            grid.scale.z = 300; 
+            grid.position.z = 35000;
+            scene.add(grid);
+
+            // --- CORRECCIÓN DE AUDIO ---
+            listener = new THREE.AudioListener();
+            camera.add(listener);
+            sound = new THREE.Audio(listener);
+            audioLoader = new THREE.AudioLoader();
+            
+            // Intentar precargar el audio inmediatamente
+            audioLoader.load('examples/sounds/mjuego.mp3', (buffer) => {
+                sound.setBuffer(buffer);
+                sound.setLoop(true);
+                sound.setVolume(0.5);
+                console.log("Audio cargado correctamente");
+            }, undefined, (err) => {
+                console.error("Error al cargar mjuego.mp3. Revisa la ruta.");
+            });
+
+            const gltfLoader = new GLTFLoader();
+            const folders = ['rock_-_rock', 'weapon_rack_with_spears', 'medieval_chest', 'cinerary_urn_for_donata', 'wooden_barrel'];
+
+            const addEntity = (folder, laneIdx, z) => {
+                gltfLoader.load(`examples/models/gltf/${folder}/scene.gltf`, (gltf) => {
+                    const model = gltf.scene;
+                    let posY = 0, escala = 25;
+                    if(folder.includes('rock')) escala = 45;
+                    else if(folder.includes('chest')) { escala = 50; posY = 15; }
+                    else if(folder.includes('barrel')) { escala = 40; posY = 10; }
+                    model.position.set(lanes[laneIdx], posY, z);
+                    model.scale.set(escala, escala, escala);
+                    scene.add(model);
+                    allOutlines.push(model);
+                    if (folder.includes('rock') || folder.includes('rack')) obstacles.push({ mesh: model, hit: false });
+                    else destructibles.push({ mesh: model, hit: false, points: folder.includes('chest') ? 10 : (folder.includes('urn') ? 5 : 2) });
+                });
+            };
+
+            for(let i = 1; i < 50; i++) {
+                addEntity(folders[Math.floor(Math.random()*5)], Math.floor(Math.random()*3), i*1000);
+            }
+
+            const fbxLoader = new FBXLoader();
+            fbxLoader.load('examples/models/fbx/Great Sword Idle.fbx', (object) => {
+                const char = object;
+                char.scale.set(0.7, 0.7, 0.7);
+                playerGroup.add(char);
+                mixer = new THREE.AnimationMixer(char);
+                allOutlines.push(char);
+                const loadAnim = (file, name) => {
+                    fbxLoader.load(`examples/models/fbx/Great Sword ${file}.fbx`, (anim) => {
+                        const clip = anim.animations[0];
+                        clip.tracks = clip.tracks.filter(t => !t.name.endsWith('.position'));
+                        actions[name] = mixer.clipAction(clip);
+                        if(name === 'idle') { actions[name].play(); activeAction = actions[name]; }
+                    });
+                };
+                loadAnim('Idle', 'idle'); loadAnim('Run', 'run'); loadAnim('Slash', 'slash');
+            });
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            composer = new EffectComposer(renderer);
+            composer.addPass(new RenderPass(scene, camera));
+            outlinePass = new OutlinePass(new THREE.Vector2(window.innerWidth, window.innerHeight), scene, camera, allOutlines);
+            outlinePass.visibleEdgeColor.set('#d4af37');
+            outlinePass.edgeThickness = 3;
+            composer.addPass(outlinePass);
+
+            // --- DISPARADOR DE AUDIO AL HACER CLICK ---
+            document.getElementById('btn-play').addEventListener('click', () => {
+                gameActive = true;
+                
+                // Forzar reproducción de audio
+                if (sound && sound.buffer) {
+                    sound.play();
+                } else {
+                    // Si no cargó a tiempo, reintentar carga rápida
+                    audioLoader.load('examples/sounds/mjuego.mp3', (buffer) => {
+                        sound.setBuffer(buffer);
+                        sound.play();
+                    });
+                }
+
+                document.getElementById('start-screen').style.display = 'none';
+                document.getElementById('portada-full').style.display = 'none';
+                document.getElementById('ui-container').style.display = 'flex';
+                startTimer();
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'KeyA' && currentLane > 0) currentLane--;
+                if (e.code === 'KeyD' && currentLane < 2) currentLane++;
+                if (e.code === 'KeyW') moveForward = true;
+                if (e.code === 'KeyS') moveBackward = true;
+                updateAnimation();
+            });
+            window.addEventListener('keyup', (e) => {
+                if (e.code === 'KeyW') moveForward = false;
+                if (e.code === 'KeyS') moveBackward = false;
+                updateAnimation();
+            });
+            document.addEventListener('mousedown', () => { 
+                if(gameActive && !isAttacking) { 
+                    isAttacking = true; 
+                    fadeToAction('slash', 0.1); 
+                    checkDestruction();
+                    setTimeout(() => { isAttacking = false; updateAnimation(); }, 800);
+                } 
+            });
+        }
+
+        function startTimer() {
+            const t = setInterval(() => {
+                if (!gameActive) return clearInterval(t);
+                timeLeft--;
+                document.getElementById('timer').innerText = `0${Math.floor(timeLeft/60)}:${(timeLeft%60).toString().padStart(2,'0')}`;
+                if (timeLeft <= 0) endGame("MISIÓN COMPLETADA");
+            }, 1000);
+        }
+
+        function endGame(m) {
+            gameActive = false;
+            if(sound) sound.stop();
+            alert(m + "\nPuntaje Final: " + puntos);
+            location.reload();
+        }
+
+        function fadeToAction(name, duration) {
+            if (!actions[name] || activeAction === actions[name]) return;
+            const prevAction = activeAction;
+            activeAction = actions[name];
+            if (prevAction) prevAction.fadeOut(duration);
+            activeAction.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(duration).play();
+        }
+
+        function updateAnimation() {
+            if (!gameActive || isAttacking) return;
+            fadeToAction((moveForward || moveBackward) ? 'run' : 'idle', 0.2);
+        }
+
+        function checkDestruction() {
+            destructibles.forEach(obj => {
+                if (!obj.hit && obj.mesh.position.distanceTo(playerGroup.position) < 300) {
+                    obj.hit = true; obj.mesh.visible = false;
+                    puntos += obj.points; document.getElementById('pts').innerText = puntos;
+                }
+            });
+        }
+
+        function checkCollisions() {
+            obstacles.forEach(obs => {
+                if (!obs.hit && obs.mesh.position.distanceTo(playerGroup.position) < 130) {
+                    obs.hit = true; vidas--;
+                    document.getElementById('vidas').innerText = vidas;
+                    if (vidas <= 0) endGame("HÉROE CAÍDO");
+                }
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            if (mixer) mixer.update(delta);
+
+            if (gameActive && playerGroup) {
+                playerGroup.position.x = THREE.MathUtils.lerp(playerGroup.position.x, lanes[currentLane], 0.12);
+                const speed = 800 * delta;
+                if (moveForward) { playerGroup.rotation.y = 0; playerGroup.position.z += speed; }
+                if (moveBackward) { playerGroup.rotation.y = Math.PI; playerGroup.position.z -= speed; }
+
+                const camOffset = new THREE.Vector3(0, 380, -650);
+                camera.position.copy(playerGroup.position).add(camOffset);
+                camera.lookAt(playerGroup.position.x, 180, playerGroup.position.z + 400);
+
+                checkCollisions();
+            }
+            if (composer) composer.render();
+        }
+    </script>
+</body>
+</html>
